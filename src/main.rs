@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 
 pub mod commands;
 pub mod core;
+pub mod encryption;
 pub mod storage;
 
 #[derive(Parser)]
@@ -19,6 +20,8 @@ enum Commands {
     Set { pair: String },
     Get { key: String },
     Delete { key: String },
+    GetKeys,
+    CountKeys,
 }
 
 fn main() {
@@ -29,5 +32,7 @@ fn main() {
         Commands::Set { pair } => commands::handle_set(pair),
         Commands::Get { key } => commands::handle_get(key),
         Commands::Delete { key } => commands::handle_delete(key),
+        Commands::GetKeys => commands::handle_keys(),
+        Commands::CountKeys => commands::handle_count_keys(),
     }
 }

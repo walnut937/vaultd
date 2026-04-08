@@ -1,63 +1,95 @@
+use crate::encryption;
 use serde_json;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-const SECRET_FILE: &str = ".vaultd/secret.json";
+const VAULT_FILE: &str = ".vaultd/vault.enc";
 
-pub fn save_secret(key: &str, value: &str) -> Result<(), String> {
-    let path = Path::new(SECRET_FILE);
+pub fn load_vault(password: &str) -> Result<HashMap<String, String>, String> {
+    let path = Path::new(VAULT_FILE);
+    if !path.exists() {
+        return Err("Vault file not found. Did you run `vaultd init`?".into());
+    }
 
-    // read existing file
-    let mut map: HashMap<String, String> = if path.exists() {
-        let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&data).map_err(|e| e.to_string())?
-    } else {
-        HashMap::new()
-    };
+    let data = fs::read(path).map_err(|e| e.to_string())?;
 
-    // insert in HashMap
-    map.insert(key.to_string(), value.to_string());
+    if data.len() < 28 {
+        return Err("Vault file corrupted".into());
+    }
 
-    // write back to file
-    fs::write(path, serde_json::to_string_pretty(&map).unwrap()).map_err(|e| e.to_string())?;
+    // Split file: SALT(16) | NONCE(12) | CIPHERTEXT
+    let salt = &data[0..16];
+    let nonce = &data[16..28];
+    let ciphertext = &data[28..];
+
+    let key = encryption::derive_key(password, salt);
+    let plaintext = encryption::decrypt(ciphertext, &key, nonce);
+
+    // Parse JSON
+    let map: HashMap<String, String> =
+        serde_json::from_slice(&plaintext).map_err(|e| e.to_string())?;
+    Ok(map)
+}
+
+pub fn save_vault(vault: &HashMap<String, String>, password: &str) -> Result<(), String> {
+    let path = Path::new(VAULT_FILE);
+    if !path.exists() {
+        return Err("Vault file not found. Did you run `vaultd init`?".into());
+    }
+
+    // Read existing salt
+    let data = fs::read(path).map_err(|e| e.to_string())?;
+    let salt = &data[0..16];
+
+    let key = encryption::derive_key(password, salt);
+    let plaintext = serde_json::to_vec(vault).map_err(|e| e.to_string())?;
+    let (ciphertext, nonce) = encryption::encrypt(&plaintext, &key);
+
+    let mut file_data = Vec::new();
+    file_data.extend_from_slice(salt);
+    file_data.extend_from_slice(&nonce);
+    file_data.extend_from_slice(&ciphertext);
+
+    fs::write(path, file_data).map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
-pub fn get_secret(key: &str) -> Result<Option<String>, String> {
-    let path = Path::new(SECRET_FILE);
+pub fn save_secret(key: &str, value: &str, password: &str) -> Result<(), String> {
+    // Load existing vault
+    let mut vault = load_vault(password)?;
 
-    if !path.exists() {
-        return Ok(None);
-    }
+    // Insert/update the key
+    vault.insert(key.to_string(), value.to_string());
 
-    let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let map: HashMap<String, String> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-
-    Ok(map.get(key).cloned())
+    // Save back encrypted
+    save_vault(&vault, password)
 }
 
-pub fn delete_secret(key: &str) -> Result<Option<String>, String> {
-    let path = Path::new(SECRET_FILE);
+pub fn get_secret(key: &str, password: &str) -> Result<Option<String>, String> {
+    let vault = load_vault(password)?;
+    Ok(vault.get(key).cloned())
+}
 
-    if !path.exists() {
-        return Ok(None);
+pub fn delete_secret(key: &str, password: &str) -> Result<bool, String> {
+    let mut vault = load_vault(password)?;
+
+    let existed = vault.remove(key).is_some();
+
+    if existed {
+        save_vault(&vault, password)?;
     }
 
-    let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut map: HashMap<String, String> =
-        serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    Ok(existed)
+}
 
-    // Remove and capture value
-    let removed = map.remove(key);
+pub fn list_keys(password: &str) -> Result<Vec<String>, String> {
+    let vault = load_vault(password)?;
+    Ok(vault.keys().cloned().collect())
+}
 
-    // Write updated map back
-    fs::write(
-        path,
-        serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-
-    Ok(removed)
+pub fn count_keys(password: &str) -> Result<usize, String> {
+    let vault = load_vault(password)?;
+    Ok(vault.len())
 }

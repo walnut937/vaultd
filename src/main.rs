@@ -1,6 +1,8 @@
 use clap::{Parser, Subcommand};
 
+pub mod commands;
 pub mod core;
+pub mod storage;
 
 #[derive(Parser)]
 #[command(name = "vaultd")]
@@ -16,20 +18,16 @@ enum Commands {
     Init,
     Set { pair: String },
     Get { key: String },
+    Delete { key: String },
 }
 
 fn main() {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Init => {
-            core::init::init_project();
-        }
-        Commands::Set { pair } => {
-            println!("Set command with: {}", pair);
-        }
-        Commands::Get { key } => {
-            println!("Get command with key: {}", key);
-        }
+        Commands::Init => commands::handle_init(),
+        Commands::Set { pair } => commands::handle_set(pair),
+        Commands::Get { key } => commands::handle_get(key),
+        Commands::Delete { key } => commands::handle_delete(key),
     }
 }
